@@ -5,14 +5,49 @@
 import type { Cache } from './cache'
 import type { Compactor } from './compactor'
 import type { Lens } from './lens'
+import type { Seat } from './model'
 import { short, until } from './weather'
 import type { Weather } from './weather'
 
 const text = (pieces: { text: string }[]) => pieces.map((p) => p.text).join('')
 
-export function report(o: { weather: Weather; lens: Lens; cache: Cache; compactor: Compactor; now: number }): string {
-  const { weather, lens, cache, compactor, now } = o
+// The home directory as ~, on either separator; other paths as they are.
+export function tilde(path: string, home?: string): string {
+  const h = home?.replace(/[\\/]+$/, '')
+  if (!h) {
+    return path
+  }
+  if (path === h) {
+    return '~'
+  }
+  const sep = path[h.length]
+  return path.startsWith(h) && (sep === '/' || sep === '\\') ? `~${path.slice(h.length)}` : path
+}
+
+// Where the session works now and where it was launched, when it is known.
+export type Dirs = { cwd: string; started?: string; home?: string }
+
+export function report(o: {
+  weather: Weather
+  lens: Lens
+  cache: Cache
+  compactor: Compactor
+  now: number
+  seat?: Seat
+  dirs?: Dirs
+}): string {
+  const { weather, lens, cache, compactor, now, seat, dirs } = o
   const lines: string[] = []
+
+  if (seat?.isKnown) {
+    lines.push(`Model    ${seat.text}`)
+  }
+  if (dirs?.cwd) {
+    lines.push(`Dir      ${tilde(dirs.cwd, dirs.home)}`)
+    if (dirs.started && dirs.started !== dirs.cwd) {
+      lines.push(`Started  ${tilde(dirs.started, dirs.home)}`)
+    }
+  }
 
   const current = weather.current()
   const b = lens.breakdown

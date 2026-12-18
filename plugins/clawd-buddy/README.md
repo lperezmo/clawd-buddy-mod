@@ -22,7 +22,7 @@ without that it just does not show.
 
 - **Clawd:** locks in while Claude works, chills when it goes quiet, celebrates a
   long turn and hops when you talk to him. 8 rides and 36 acts from claude.dev.
-- **The line under him:** context fill as weather, the cache countdown, and what
+- **The line under him:** the model and effort, context fill as weather, the cache countdown, and what
   is left of your 5-hour, weekly and Fable limits. The Fable limit is the figure
   the last reply from a Fable model in the session carried, only on a subscription:
   it holds while you use other models, `↻ refresh` does not read it again, and after
@@ -34,6 +34,8 @@ without that it just does not show.
 - **Compaction:** compact or clear with a double press, or auto-compact at a
   threshold you pick.
 - **Files:** opens the files Claude touches in your editor, at the changed line.
+- **Lines only:** turn off the Show Clawd option and the band keeps the line and
+  buttons alone, no Clawd.
 - **`/clawd`** commands, and **`/multiply`** on Windows to open more sessions.
 
 ## Usage
@@ -46,7 +48,7 @@ things to try:
 /clawd celebrate       plays one of his celebrations
 /clawd skate           sends him on a ride (walk, skate, car, kite, pool, ...)
 /clawd coffee          plays an act by name
-/clawd context         the dashboard's figures as plain text, handy on a phone
+/clawd context         model, directory and the dashboard's figures as plain text
 /clawd sidebar         moves the lines into a pane beside the conversation
 /clawd hide            tucks Clawd away and keeps the lines
 /clawd editor zed      opens files in Zed instead of VS Code

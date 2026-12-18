@@ -57,9 +57,15 @@ Once Claude has answered once, a line under Clawd reads the session's figures,
 the same ones the status line has:
 
 ```
-☀  Clear  18% of ctx (36k/200k)  ▃▅█  ▲ +16k     cache 42m   5h ━━━━━━━━ 93% left ↻ 2h 10m   week ━━━━━━── 77% left ↻ 3d 4h   fable ━━━━━━━─ 89% left ↻ 4d 6h
+Opus 5.5 · medium   ☀  Clear  18% of ctx (36k/200k)  ▃▅█  ▲ +16k     cache 42m   5h ━━━━━━━━ 93% left ↻ 2h 10m   week ━━━━━━── 77% left ↻ 3d 4h   fable ━━━━━━━─ 89% left ↻ 4d 6h
 ```
 
+- **Head:** the model the session runs on and its reasoning effort, named as
+  the status line names them (`Opus 5.5 · medium`). They come from Claude's own
+  main-loop requests, so an `/effort` change shows with the next request and a
+  `/model` switch at once (on builds that report it; else with the next request).
+  Subagents' and side requests never move it. The effort shows only when the
+  model takes one.
 - **Left:** how full the context window is, as weather (Clear, Cloudy, Showers,
   Storm, Compact soon), the tokens, and a chart of the last 12 turns.
 - **Cache:** how long until the prompt cache goes cold. Each of Claude's requests
@@ -89,7 +95,8 @@ countdowns, `of ctx` (leaving `18% (36k/200k)`), the meters, the token counts
 (leaving `18% ctx`), the forecast word, then the word `left` after each limit but
 the last (`☀  18% ctx   5h 93%   week 77%   fable 89% left`), and last the Fable
 window (`☀  18% ctx   5h 93% left   week 77% left`), so a terminal that fits the
-5-hour and weekly limits still fits them.
+5-hour and weekly limits still fits them. The model and
+effort go last of all: first the effort (`Opus 5.5   ☀  18% ctx ...`), then the model.
 
 ## The context view
 
@@ -192,11 +199,15 @@ its window sets for it.
   sends him on one (walk, skate, scooter, bike, car, kite, space, pool), and **`/clawd <act>`**
   plays an act by name (`/clawd dancing`, `/clawd coffee`). `/clawd` alone makes him hop.
 - **`/clawd context`** (or `/clawd c`, quick to type from a phone over remote control, or `/clawd status`) reads the figures again and answers with the band's figures as plain text:
-  the context by category, growth and headroom, the cache countdown, the 5h, week and
+  the model and effort, the session's directory (`Dir`, with `~` for home) and, when a `/cd` or a
+  worktree has moved it, where the session started (`Started`), the context by category, growth and headroom, the cache countdown, the 5h, week and
   fable limits (the fable one as the last Fable reply left it), and the auto-compact setting. Handy on the phone, where remote control shows a
   command's answer but not the band.
 - **Hide just Clawd:** `h: hide clawd` (or `/clawd hide`) keeps the lines and tucks him
   away; `h: show clawd` or `/clawd show` brings him back. It sticks across sessions.
+- **Lines only:** turn off the **Show Clawd** option (`/plugin`, then the mod's options) and
+  the band is just the line, the context bar and the buttons: no Clawd, no mood buttons and no
+  animation running at all. `/clawd context`, the sidebar and everything else work as before.
 - **`d: sidebar`** moves the lines into a sidebar; see above.
 - **`l: reload plugins`** runs `/reload-plugins` for you.
 - **Hide everything:** collapse the band with `[-]` or `ctrl+x ctrl+a`.
@@ -223,7 +234,8 @@ there, so he stays in view when a press scrolls the band, and walks its whole wi
   `git rev-parse` and `git status`, read only, for the marks by each file.
 - **Hooks:** the `/clawd` command (and `/multiply` on Windows), the band above the prompt,
   prompt, turn and tool-call events to pick his moods, the session's usage figures for
-  the line, and the responses to Claude's own model requests, for the Fable limit. It never
+  the line, the responses to Claude's own model requests, for the Fable limit, the model and
+  effort each main-loop request goes out with, and `/model` switches. It never
   changes a prompt, a tool call or its result, or a request to Claude or its response.
 - **What it reads:** whether a prompt has "thanks", "thank you" or "yay" in it (nothing else
   of what you or Claude write), each tool's name and whether it failed, the path a file tool used
@@ -231,9 +243,9 @@ there, so he stays in view when a press scrolls the band, and walks its whole wi
   token counts per category, the usage limits' percentages, the rate-limit headers of Claude's
   responses (for the Fable limit; nothing else of the response), when each request goes out,
   three settings, `CLAUDE_CODE_PROMPT_CACHE_TTL`, `ENABLE_PROMPT_CACHING_1H` and `FORCE_PROMPT_CACHING_5M`,
-  `VISUAL` and `EDITOR` to pick your editor, and `OS` and `CLAWD_CLONE` for `/multiply`. No
+  `VISUAL` and `EDITOR` to pick your editor, `HOME` (or `USERPROFILE`) to show `~` in `/clawd context`, and `OS` and `CLAWD_CLONE` for `/multiply`. No
   other tool input, and no tool output.
-- **What it stores:** whether Clawd is hidden, whether the sidebar is on, the auto-compact
+- **What it stores:** whether Clawd is hidden, the directory each session started in (for a week), whether the sidebar is on, the auto-compact
   setting, your editor command, whether follow is on, and when the session's last request went out (so a reload keeps the cache
   countdown), in the plugin's own store.
 - **What it sends:** nothing, unless you press `count exactly`, which asks the token-count

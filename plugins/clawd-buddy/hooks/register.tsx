@@ -8,8 +8,10 @@ import { LABEL, Lens } from './lens'
 import { isThanks, workFor } from './moods'
 import { cloneNumber, count as cloneCount, MAX as CLONE_MAX, windowArgv } from './multiply'
 import type { Mood } from './moods'
+import { Seat } from './model'
 import { report } from './report'
 import { SIDEBAR_ID, SIDEBAR_TITLE, sidebarView } from './sidebar'
+import { keepStarted } from './started'
 import { limitsFromReply, Weather } from './weather'
 import type { Piece } from './weather'
 
@@ -209,12 +211,20 @@ async function noteFile($: EngineInterface, files: Files, e: ToolCallInput): Pro
   }
 }
 
+// /clawd with a word it does not know, when Clawd is off in the options.
+const LINES_ONLY_HELP =
+  '/clawd context (or c, status): the model, context, cache and limits as text. /clawd sidebar: the lines in a pane. ' +
+  '/clawd follow: open each file Claude changes. /clawd editor <command>: the editor files open in. ' +
+  '/clawd clear: clear the conversation, after asking. Clawd himself is off in the options (Show Clawd).'
+
 export const register: Register = (on, options) => {
   // the option is the default; the sidebar's slider picks one, kept across sessions
   let scale = Number(options.desktopSize) || SCALE
   const clawd = new Clawd()
   // /multiply's clones start with `claude --remote-control` when this option is on
   const isRemote = String(options.multiplyRemoteControl) === 'true'
+  // the showClawd option off: the lines and buttons alone, no Clawd and no moods to send him off with
+  const isLinesOnly = String(options.showClawd) === 'false'
   // the band as last drawn: where blits go and at what size
   let site: { requestId: string; columns: number; rows: number } | null = null
   let shown = ''
@@ -232,8 +242,13 @@ export const register: Register = (on, options) => {
   // the model the last request went to, and a compaction since: both rewrite the cache
   let model = ''
   let isRewritten = false
+  // the model and effort the main loop runs on, for the head of the line
+  const seat = new Seat()
   const compactor = new Compactor()
   let sessionId = ''
+  // where the session was launched (kept per session, so a reload keeps it) and the home for ~
+  let startedDir = ''
+  let home: string | undefined
   // the lines moved to a pane: asked for (kept across sessions), and on screen
   let isSidebar = false
   let isDocked = false
@@ -245,6 +260,9 @@ export const register: Register = (on, options) => {
   let editor: string[] = [...EDITOR]
 
   function act(word: string): string {
+    if (isLinesOnly) {
+      return LINES_ONLY_HELP
+    }
     const mood = MOODS[word.replace(/s+/g, ' ')]
     if (mood) {
       // a sample of the mood; the session's own mood and timers stay as they are
@@ -267,6 +285,9 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     // first, so nothing below can keep Clawd from moving
     $.clock.every(Math.round(1000 / FPS), () => {
+      if (isLinesOnly) {
+        return
+      }
       clawd.step()
       if (vector && clawd.svg(vector.columns, vector.height, scale) !== drawn) {
         $.ui.invalidate('ui.render')
@@ -293,7 +314,9 @@ export const register: Register = (on, options) => {
     try {
       await $.command.register({
         name: 'clawd',
-        description: `Send Clawd off: celebrate, lock in, chill, ${MOVES.join(', ')}, jump, or an act (dancing, coffee, ...); hide, show, sidebar, follow, editor <command>, clear`,
+        description: isLinesOnly
+          ? 'context (c, status), sidebar, follow, editor <command>, clear'
+          : `Send Clawd off: celebrate, lock in, chill, ${MOVES.join(', ')}, jump, or an act (dancing, coffee, ...); hide, show, context, sidebar, follow, editor <command>, clear`,
       })
     } catch {
       // another plugin holds /clawd; the band still works
@@ -342,7 +365,7 @@ export const register: Register = (on, options) => {
       // Claude Code's own choice, by plan
     }
     try {
-      const n = e.isInteractive ? cloneNumber(await $.env.get('CLAWD_CLONE')) : null
+      const n = e.isInteractive && !isLinesOnly ? cloneNumber(await $.env.get('CLAWD_CLONE')) : null
       if (n !== null) {
         void arrive(clawd, n).catch(() => {})
       }
@@ -375,6 +398,28 @@ export const register: Register = (on, options) => {
     } catch {
       // it starts with the next request
     }
+    try {
+      // the first cwd seen is the start; a reload finds it kept for this session
+      startedDir = e.cwd
+      const store = {
+        get: (k: string) => $.store.get(k),
+        set: (k: string, v: unknown) => $.store.set(k, v),
+        delete: (k: string) => $.store.delete(k),
+        keys: () => $.store.keys(),
+      }
+      startedDir = await keepStarted(store, sessionId, e.cwd, await $.clock.now())
+      home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'))
+    } catch {
+      // the report shows the current directory alone
+    }
+    try {
+      // the session's model before its first request; the request brings the effort
+      if (!seat.isKnown) {
+        seat.switched(await $.session.model())
+      }
+    } catch {
+      // the first request names it
+    }
     if (isSidebar) {
       try {
         isDocked = (await $.ui.open({ id: SIDEBAR_ID, title: SIDEBAR_TITLE })).isPlaced
@@ -385,6 +430,19 @@ export const register: Register = (on, options) => {
     await readUsage($, weather, cache, lens)
     return started
   })
+
+  // /model (or a fallback) names the new model at once; its effort comes with the next request.
+  // Older builds without the event only miss the early update: the next request names it.
+  try {
+    on('classic.PostModelSwitch', async ($, e, next) => {
+      const done = await next(e)
+      seat.switched(e.to_model)
+      $.ui.invalidate('ui.render')
+      return done
+    }).catch(($, e, next) => next(e))
+  } catch {
+    // no such event on this build
+  }
 
   on('session.measure', ($, e, next) => {
     weather.record(e.context, e.rateLimits)
@@ -424,6 +482,8 @@ export const register: Register = (on, options) => {
     const isExempt = cache.lastAt === 0 || isRewritten || (model !== '' && model !== e.model)
     isRewritten = false
     model = e.model
+    // the main loop's own request: a side request (a title, a classifier) is no turn step
+    seat.request(e.model, e.effort)
     cache.lastAt = t
     now = t
     $.ui.invalidate('ui.render')
@@ -503,6 +563,7 @@ export const register: Register = (on, options) => {
         weather,
         lens,
         cache,
+        seat,
         now,
         columns: e.props.bodyColumns,
         rows: e.props.scroll.bodyRows,
@@ -549,7 +610,7 @@ export const register: Register = (on, options) => {
           $.ui.invalidate('ui.render')
         },
         size:
-          e.surface === 'desktop'
+          e.surface === 'desktop' && !isLinesOnly
             ? {
                 stops: SIZES,
                 at: scale,
@@ -619,7 +680,12 @@ export const register: Register = (on, options) => {
     if (word === 'context' || word === 'c' || word === 'status') {
       await readUsage($, weather, cache, lens)
       now = await $.clock.now()
-      return { text: report({ weather, lens, cache, compactor, now }) }
+      const cwd = await $.session.cwd().catch(() => startedDir)
+      const dirs = { cwd, started: startedDir, home }
+      return { text: report({ weather, lens, cache, compactor, now, seat, dirs }) }
+    }
+    if ((word === 'hide' || word === 'show') && isLinesOnly) {
+      return { text: "Clawd is off in this mod's options (Show Clawd), so the band has the lines alone." }
     }
     if (word === 'hide' || word === 'show') {
       isHidden = word === 'hide'
@@ -705,7 +771,11 @@ export const register: Register = (on, options) => {
     // with the sidebar on screen the lines live there, and Clawd keeps the band
     const isLined = !(isSidebar && isDocked)
     const lead = cache.pieces(now)
-    const line = !isLined || (weather.isEmpty && !lead.length) ? null : weather.line(columns, now, lead)
+    const head = seat.forms()
+    const paired =
+      !isLined || (weather.isEmpty && !lead.length && !head.length) ? null : weather.line(columns, now, lead, head)
+    // a head too wide to keep, with nothing else, leaves no line rather than a blank row
+    const line = paired && (paired.left.length || paired.right.length) ? paired : null
     const isLens = isLined && lens.breakdown !== null
     const details = isLens && lens.isOpen ? lens.rows(columns, weather.growth()) : []
     // under Clawd: the weather, the context bar and its rows, the buttons
@@ -713,7 +783,7 @@ export const register: Register = (on, options) => {
     const isRowBelow = below != null && !(typeof below === 'object' && 'type' in below && below.type === 'engine')
     const under = 1 + (isRowBelow ? 1 : othersRows) + (line ? 1 : 0) + (isLens ? 1 : 0) + details.length
     const room = Math.min(ROWS, e.props.maxRows - under)
-    const rows = isHidden ? 0 : e.surface === 'desktop' ? ROWS : room < 4 ? 0 : room
+    const rows = isHidden || isLinesOnly ? 0 : e.surface === 'desktop' ? ROWS : room < 4 ? 0 : room
     let strip = null
     site = null
     shown = ''
@@ -835,6 +905,7 @@ export const register: Register = (on, options) => {
         {e.surface === 'desktop' && strip}
         <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
           {!isHidden &&
+            !isLinesOnly &&
             BUTTONS.map((b) => (
               <Button
                 key={`do-${b.key}`}
@@ -847,14 +918,16 @@ export const register: Register = (on, options) => {
                 }}
               />
             ))}
-          <Button
-            key="clawd-toggle"
-            label={isHidden ? 'show clawd' : 'hide clawd'}
-            hotkey="h"
-            plain
-            dimColor
-            onPress={() => toggle(!isHidden)}
-          />
+          {!isLinesOnly && (
+            <Button
+              key="clawd-toggle"
+              label={isHidden ? 'show clawd' : 'hide clawd'}
+              hotkey="h"
+              plain
+              dimColor
+              onPress={() => toggle(!isHidden)}
+            />
+          )}
           <Button
             key="compact"
             label={compactor.isCompacting ? 'compacting…' : compactor.isArmed ? 'press again to compact' : 'compact'}
