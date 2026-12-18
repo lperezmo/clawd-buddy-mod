@@ -1118,7 +1118,8 @@ test('a failed tool call still shakes him, "?!"', async ($, on) => {
   expect(clawd.bubble?.text).toBe('?!')
 })
 
-test('a tall act loses its top rows and never draws outside the band', () => {
+// draws every frame of six acts: slow on CI runners, so more than the default 5 s
+test('a tall act loses its top rows and never draws outside the band', { timeoutMs: 30_000 }, () => {
   expect(tallest()).toBeGreaterThan(ROWS * 2)
   for (const name of ['heart', 'confetti', 'confettiHappy', 'fishing', 'bubble', 'rainbow']) {
     const clawd = new Clawd(seeded(11))
