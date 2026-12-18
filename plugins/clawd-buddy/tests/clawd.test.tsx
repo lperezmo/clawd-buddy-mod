@@ -18,9 +18,11 @@ import {
   WORK_ACTS,
 } from '../hooks/moods'
 import type { Work } from '../hooks/moods'
-import { report } from '../hooks/report'
+import { displayName, Seat } from '../hooks/model'
+import { report, tilde } from '../hooks/report'
 import { little } from '../hooks/sidebar'
 import { ACTS } from '../hooks/sprites'
+import { KEEP_MS, keepStarted } from '../hooks/started'
 import { cloneNumber, count, encode, windowArgv, windowScript } from '../hooks/multiply'
 import { FABLE, limitsFromHeaders, limitsFromReply, until, Weather } from '../hooks/weather'
 
@@ -1308,3 +1310,190 @@ test('the clone bit splits copies out of him, holds them, then pops them off', (
   for (let t = 12; t < CLONE_TICKS; t++) clawd.step()
   expect(clawd.cloneOffsets(20)).toEqual([])
 })
+
+test('/clawd context: the directory after the model, the start only when it differs', () => {
+  const now = Date.parse('2026-10-04T12:00:00Z')
+  const parts = { weather: new Weather(), lens: new Lens(), cache: new Cache(), compactor: new Compactor(), now }
+  const home = '/home/ada'
+
+  const same = report({ ...parts, dirs: { cwd: '/home/ada/dev/app', started: '/home/ada/dev/app', home } })
+  expect(same.split('\n')[0]).toBe('Dir      ~/dev/app')
+  expect(same).not.toContain('Started')
+
+  const moved = report({ ...parts, dirs: { cwd: '/tmp/wt/feat', started: '/home/ada/dev/app', home } })
+  expect(moved.split('\n').slice(0, 3)).toEqual([
+    'Dir      /tmp/wt/feat',
+    'Started  ~/dev/app',
+    'Context  no reading yet; the first reply brings one',
+  ])
+
+  // without a known start, the current directory alone; without dirs, no line
+  expect(report({ ...parts, dirs: { cwd: '/srv/x', started: '', home } }).split('\n')[1]).toMatch(/^Context/)
+  expect(report(parts)).not.toContain('Dir ')
+})
+
+test('the home directory reads as ~, and only on a whole path segment', () => {
+  expect(tilde('/home/ada', '/home/ada')).toBe('~')
+  expect(tilde('/home/ada/dev', '/home/ada/')).toBe('~/dev')
+  expect(tilde('/home/adaline/dev', '/home/ada')).toBe('/home/adaline/dev')
+  expect(tilde('C:\\Users\\ada\\dev', 'C:\\Users\\ada')).toBe('~\\dev')
+  expect(tilde('/srv/app', undefined)).toBe('/srv/app')
+})
+
+test('each session keeps its own Started across a reload, and old ones are pruned', async () => {
+  const kept = new Map<string, unknown>([
+    ['started', { session: 'old', dir: '/legacy' }],
+    ['started:stale', { dir: '/gone', at: 0 }],
+  ])
+  const store = {
+    get: async (k: string) => kept.get(k),
+    set: async (k: string, v: unknown) => void kept.set(k, JSON.parse(JSON.stringify(v))),
+    delete: async (k: string) => void kept.delete(k),
+    keys: async () => [...kept.keys()],
+  }
+  const t = KEEP_MS + 1000
+  expect(await keepStarted(store, 'a', '/home/ada/dev/app', t)).toBe('/home/ada/dev/app')
+  // a second session (as after /multiply) starts elsewhere
+  expect(await keepStarted(store, 'b', '/tmp/other', t + 1)).toBe('/tmp/other')
+  // session a reloads after moving to a worktree: it keeps its own start
+  expect(await keepStarted(store, 'a', '/tmp/wt/feat', t + 2)).toBe('/home/ada/dev/app')
+  expect(await keepStarted(store, 'b', '/tmp/wt/b', t + 3)).toBe('/tmp/other')
+  expect([...kept.keys()].sort()).toEqual(['started:a', 'started:b'])
+})
+
+test('model ids read as the status line names them; unknown ones as they came', () => {
+  expect(displayName('claude-opus-5-5')).toBe('Opus 5.5')
+  expect(displayName('claude-fable-5-2')).toBe('Fable 5.2')
+  expect(displayName('claude-sonnet-5-5[1m]')).toBe('Sonnet 5.5')
+  expect(displayName('claude-haiku-5-5-20261001')).toBe('Haiku 5.5')
+  expect(displayName('claude-sonnet-4-20250514')).toBe('Sonnet 4')
+  expect(displayName('claude-3-5-sonnet-20241022')).toBe('Sonnet 3.5')
+  expect(displayName('us.anthropic.claude-opus-5-5-v1:0')).toBe('Opus 5.5')
+  expect(displayName('opus[1m]')).toBe('Opus')
+  expect(displayName('gpt-oss-120b')).toBe('gpt-oss-120b')
+})
+
+test('the seat takes each request, and a switch drops the effort until the next one', () => {
+  const seat = new Seat()
+  expect(seat.forms()).toEqual([])
+  seat.request('claude-opus-5-5', 'medium')
+  expect(seat.text).toBe('Opus 5.5 · medium')
+  expect(seat.forms().map(text)).toEqual(['Opus 5.5 · medium', 'Opus 5.5'])
+  seat.switched('claude-opus-5-5')
+  expect(seat.text).toBe('Opus 5.5 · medium')
+  seat.switched('claude-haiku-5-5')
+  expect(seat.text).toBe('Haiku 5.5')
+  expect(seat.forms().map(text)).toEqual(['Haiku 5.5'])
+  seat.request('claude-haiku-5-5', undefined)
+  expect(seat.text).toBe('Haiku 5.5')
+  seat.request('claude-sonnet-5-5', 'xhigh')
+  expect(seat.text).toBe('Sonnet 5.5 · xhigh')
+})
+
+test('the model and effort open the line and give way last: the effort, then the model', () => {
+  const weather = new Weather()
+  const now = Date.parse('2026-10-04T12:00:00Z')
+  weather.record({ tokens: 20_000, window: 200_000 }, [])
+  weather.record({ tokens: 36_000, window: 200_000, percent: 18 }, [
+    { kind: 'five_hour', percentUsed: 7, resetsAt: '2026-10-04T14:10:00Z' },
+    { kind: 'seven_day', percentUsed: 23.5, resetsAt: '2026-10-07T16:00:00Z' },
+  ])
+  const seat = new Seat()
+  seat.request('claude-opus-5-5', 'medium')
+  const steps = [180, 127, 67, 60, 51, 40, 30].map((columns) => {
+    const { left, right } = weather.line(columns, now, [], seat.forms())
+    return `${text(left)} | ${text(right)}`
+  })
+  expect(steps).toEqual([
+    'Opus 5.5 · medium   ☀  Clear  18% of ctx (36k/200k)  ▄█  ▲ +16k | 5h ━━━━━━━━ 93% left ↻ 2h 10m   week ━━━━━━━━ 77% left ↻ 3d 4h',
+    'Opus 5.5 · medium   ☀  Clear  18% of ctx (36k/200k) | 5h ━━━━━━━━ 93% left ↻ 2h 10m   week ━━━━━━━━ 77% left ↻ 3d 4h',
+    'Opus 5.5 · medium   ☀  Clear  18% ctx | 5h 93% left   week 77% left',
+    'Opus 5.5 · medium   ☀  18% ctx | 5h 93% left   week 77% left',
+    'Opus 5.5   ☀  18% ctx | 5h 93% left   week 77% left',
+    '☀  18% ctx | 5h 93% left   week 77% left',
+    '☀  18% ctx | 5h 93% left   week 77% left',
+  ])
+  // before any figures the head stands alone
+  expect(text(new Weather().line(80, now, [], seat.forms()).left)).toBe('Opus 5.5 · medium')
+})
+
+test("the main loop's requests set the model and effort; a subagent's do not", async ($, on) => {
+  mock.clock(on)
+  // the bottom of the chain: an empty answer, no request
+  // eslint-disable-next-line require-yield
+  on('turn.step', async function* ($, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: null }
+  })
+  const step = async (model: string, effort: 'low' | 'medium' | undefined, agentId?: string) => {
+    const stream = $.turn.step({ turnId: 't1', index: 0, model, effort, messageCount: 1, agentId })
+    for await (const _ of stream) {
+      // drained
+    }
+  }
+  const clawdContext = async () =>
+    (
+      await $.command.run({
+        command: 'clawd',
+        args: 'context',
+        origin: { kind: 'composer' },
+        presentation: { isFullscreen: false, columns: 80 },
+      })
+    ).text ?? ''
+  await step('claude-opus-5-5', 'medium')
+  await step('claude-haiku-5-5', 'low', 'agent-1')
+  const out = await clawdContext()
+  expect(out.split('\n')[0]).toBe('Model    Opus 5.5 · medium')
+  const band = JSON.stringify(
+    await (
+      await $.ui.mount({ plugin: 'clawd-buddy', surface: 'terminal', component: 'AbovePrompt', props: PROPS })
+    ).drawn(),
+  )
+  expect(band).toContain('Opus 5.5')
+  expect(band).toContain(' · medium')
+  const pane = JSON.stringify(
+    await (
+      await $.ui.mount({
+        plugin: 'clawd-buddy',
+        surface: 'terminal',
+        component: 'Pane',
+        requestId: 'clawd-buddy',
+        props: {
+          title: 'clawd-buddy',
+          isFocused: false,
+          bodyColumns: 50,
+          placement: 'dock',
+          scroll: { offset: 0, bodyRows: 30 },
+          view: {},
+        },
+      })
+    ).drawn(),
+  )
+  expect(pane).toContain('Opus 5.5')
+  expect(pane).toContain(' · medium')
+  // /effort or /model shows on the next request
+  await step('claude-fable-5-2', 'low')
+  expect((await clawdContext()).split('\n')[0]).toBe('Model    Fable 5.2 · low')
+})
+
+test(
+  'with Show Clawd off the band draws the lines and buttons alone, on both surfaces',
+  { options: { showClawd: false } },
+  async ($) => {
+    for (const surface of ['terminal', 'desktop'] as const) {
+      const ui = await $.ui.mount({ plugin: 'clawd-buddy', surface, component: 'AbovePrompt', props: PROPS })
+      expect(await ui.find({ type: 'Raster' })).toBeUndefined()
+      expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+      expect(await ui.find({ key: 'clawd-toggle' })).toBeUndefined()
+      expect(await ui.find({ key: 'do-jump' })).toBeUndefined()
+      expect(await ui.find({ key: 'compact' })).toBeDefined()
+    }
+    const said = await $.command.run({
+      command: 'clawd',
+      args: 'skate',
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 80 },
+    })
+    expect(said.text).toContain('/clawd context')
+    expect(said.text).toContain('Show Clawd')
+  },
+)

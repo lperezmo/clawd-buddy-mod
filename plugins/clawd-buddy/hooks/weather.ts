@@ -188,32 +188,40 @@ export class Weather {
 
   // Left and right halves of the line, the richest pair that fits `columns`;
   // `lead` (the cache countdown) opens the right half and always stays.
-  line(columns: number, now: number, lead: Piece[] = []): { left: Piece[]; right: Piece[] } {
+  // `head` (the model and effort) opens the left half, its forms richest first.
+  line(columns: number, now: number, lead: Piece[] = [], head: Piece[][] = []): { left: Piece[]; right: Piece[] } {
     // [context detail, reset times, meters, `left` on each, the Fable window], richest first.
     // Context detail: 0 chart and trend, 1 `of ctx (36k/200k)`, 2 `(36k/200k)`, 3 `ctx`,
     // 4 `ctx` without the word. The token counts outlast the reset times and meters on the right.
     // Past the first seven, `left` is said once, after the last window; then the Fable window
     // goes, which leaves the narrowest line exactly as it is with two windows. Without a Fable
     // reading the `left` once tier is skipped, so two windows narrow just as they always have.
-    const tries: [number, boolean, boolean, boolean, boolean][] = [
-      [0, true, true, true, true],
-      [1, true, true, true, true],
-      [1, false, true, true, true],
-      [2, false, true, true, true],
-      [2, false, false, true, true],
-      [3, false, false, true, true],
-      [4, false, false, true, true],
-      [4, false, false, false, true],
-      [4, false, false, true, false],
+    // The head goes last of all: first its effort (`Opus 5.5`), then the model too.
+    const tries: [number, boolean, boolean, boolean, boolean, number][] = [
+      [0, true, true, true, true, 0],
+      [1, true, true, true, true, 0],
+      [1, false, true, true, true, 0],
+      [2, false, true, true, true, 0],
+      [2, false, false, true, true, 0],
+      [3, false, false, true, true, 0],
+      [4, false, false, true, true, 0],
+      [4, false, false, false, true, 0],
+      [4, false, false, true, false, 0],
+      [4, false, false, true, false, 1],
+      [4, false, false, true, false, 2],
     ]
     const hasFable = this.usage().some((u) => u.label === FABLE_LABEL)
     let pair = { left: [] as Piece[], right: [] as Piece[] }
-    for (const [detail, isTimed, isMetered, isWorded, isFable] of tries) {
+    for (const [detail, isTimed, isMetered, isWorded, isFable, form] of tries) {
       if (!isWorded && !hasFable) {
         continue
       }
+      // a head with one form only (no effort known) has no short form to give way to
+      if (form > 0 && form < 2 && head.length < 2) {
+        continue
+      }
       pair = {
-        left: this.forecast(detail),
+        left: this.withHead(head[form] ?? [], this.forecast(detail)),
         right: this.withLead(lead, this.windows(isTimed, isMetered, isWorded, isFable, now)),
       }
       if (width(pair.left) + width(pair.right) + GAP.length <= columns) {
@@ -221,6 +229,10 @@ export class Weather {
       }
     }
     return pair
+  }
+
+  private withHead(head: Piece[], rest: Piece[]): Piece[] {
+    return head.length && rest.length ? [...head, { text: GAP }, ...rest] : [...head, ...rest]
   }
 
   private withLead(lead: Piece[], rest: Piece[]): Piece[] {

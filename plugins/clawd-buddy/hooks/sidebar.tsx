@@ -11,6 +11,7 @@ import type { Compactor } from './compactor'
 import type { Files, Touch } from './files'
 import { LABEL as LENS_LABEL } from './lens'
 import type { Lens } from './lens'
+import type { Seat } from './model'
 import { short, until } from './weather'
 import type { Piece, Weather } from './weather'
 
@@ -28,6 +29,8 @@ export type SidebarInput = {
   lens: Lens
   cache: Cache
   compactor: Compactor
+  // the model and effort, atop the pane
+  seat?: Seat
   now: number
   // the pane's body, in cells
   columns: number
@@ -148,6 +151,22 @@ export function sidebarView({ Box, Text, Button }: SidebarUi, input: SidebarInpu
   function header(): void {
     const b = lens.breakdown
     const f = weather.current()
+    const { seat } = input
+    if (seat?.isKnown) {
+      add(
+        top,
+        <Box key="seat" flexDirection="row">
+          <Text key="model" bold wrap="truncate-end">
+            {seat.name}
+          </Text>
+          {seat.effort ? (
+            <Text key="effort" dimColor>
+              {` · ${seat.effort}`}
+            </Text>
+          ) : null}
+        </Box>,
+      )
+    }
     const percent = b?.percentage ?? f?.reading.percent
     if (percent === undefined) {
       add(
@@ -181,7 +200,7 @@ export function sidebarView({ Box, Text, Button }: SidebarUi, input: SidebarInpu
     add(
       top,
       <Text key="detail" dimColor wrap="truncate-end">
-        {[tokens, b?.model].filter(Boolean).join(' · ')}
+        {[tokens, seat?.isKnown ? undefined : b?.model].filter(Boolean).join(' · ')}
       </Text>,
     )
     if (weather.readings.length > 1) {
