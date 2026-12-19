@@ -13,7 +13,7 @@ whether it happens in the terminal or the desktop app.
 1. Fork and branch from `main`.
 2. The mod lives in `plugins/clawd-buddy/hooks`. Load your copy with
    `/plugin marketplace add <path to your clone>` and `/reload-plugins`.
-3. Before pushing, run what CI runs (needs [Bun](https://bun.sh) canary):
+3. Before pushing, run what CI runs (needs [Bun](https://bun.sh) 1.5.0 or newer):
 
    ```
    bun fmt --check .
