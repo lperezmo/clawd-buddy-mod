@@ -176,6 +176,9 @@ Text); then they open there. `/clawd editor` picks any other.
 - **`/clawd editor <command>`** picks another editor; the file goes after it as
   `path:line`. For Zed: `/clawd editor zed`. It is kept across sessions.
 
+A file opens only under a plain full path (no control character or double quote in it), so a
+path can never read as an option to the editor; any other gets a toast instead.
+
 ## Multiply (Windows)
 
 `/multiply [1-3]` opens that many more Claude sessions (one if you give no number), each in
@@ -188,7 +191,8 @@ Turn on the `multiplyRemoteControl` option to start each clone with
 with `/plugin configure clawd-buddy@clawd-buddy-mod` and restart Claude Code.
 
 Each clone hops in saying which clone it is. It learns its number from `CLAWD_CLONE`, which
-its window sets for it.
+its window sets for it. The folder's name is quoted for PowerShell, curly quotes included, so
+no folder name can run a command.
 
 ## Controls
 

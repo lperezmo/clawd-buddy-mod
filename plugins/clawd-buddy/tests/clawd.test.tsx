@@ -843,6 +843,22 @@ test('files keep the line Claude left them at, newest first', () => {
   expect(files.label(files.touches[1]!, 60)).toBe('+ b.ts  :1')
   expect(files.lastChanged?.line).toBe(30)
   expect(files.argv(files.touches[0]!)).toEqual(['code', '-g', 'D:/repo/hooks/a.ts:30'])
+  // only a plain full path goes on the editor's command line
+  const at = (path: string) => files.canOpen({ path, kind: 'edit', line: 1, edits: 1 })
+  expect(['D:/repo/a.ts', 'C:\\repo\\a.ts', '/home/me/a & b.ts', '\\\\server\\share\\a.ts'].map(at)).toEqual([
+    true,
+    true,
+    true,
+    true,
+  ])
+  expect(['--wait', '-g', 'a.ts', '../a.ts', '/tmp/a"b.ts', '/tmp/a\nb.ts'].map(at)).toEqual([
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ])
   expect(lineOf('one\ntwo\nthree\n', 'three')).toBe(3)
   expect(lineOf('one\n', 'missing')).toBe(1)
 })
@@ -1241,6 +1257,10 @@ test('each clone opens a PowerShell window in the same folder, its number set fo
   )
   // remote control only when the option is on
   expect(windowScript('C:\\work', 1, true)).toContain("'-Command', 'claude --remote-control'")
+  // PowerShell ends a single-quoted string at a curly quote too: each is doubled
+  expect(windowScript('D:\\x\u2019; calc; \u2018y', 1)).toContain(
+    "-WorkingDirectory 'D:\\x\u2019\u2019; calc; \u2018\u2018y' ",
+  )
   // base64 of the UTF-16LE text, as -EncodedCommand reads it
   expect(encode('hi')).toBe('aABpAA==')
   expect(encode('a·')).toBe('YQC3AA==')

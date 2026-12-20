@@ -4,6 +4,7 @@ import { ACT_NAMES, Clawd, FPS, known, MOVES, ROWS, toBase64 } from './actor'
 import { Cache, ttlFromEnv, ttlFromTiming } from './cache'
 import { Compactor } from './compactor'
 import { defaultEditor, EDITOR, Files, lineOf } from './files'
+import type { Touch } from './files'
 import { LABEL, Lens } from './lens'
 import { isThanks, workFor } from './moods'
 import { cloneNumber, count as cloneCount, MAX as CLONE_MAX, windowArgv } from './multiply'
@@ -166,6 +167,15 @@ function openIn($: EngineInterface, argv: string[]): void {
     .catch(() => {
       $.ui.toast(`clawd-buddy: could not start ${argv[0]}; /clawd editor <command> picks another`)
     })
+}
+
+// Opens a touched file in the editor, unless its path could not go on a command line as it is.
+function openTouch($: EngineInterface, files: Files, editor: readonly string[], t: Touch): void {
+  if (files.canOpen(t)) {
+    openIn($, files.argv(t, editor))
+  } else {
+    $.ui.toast('clawd-buddy: not opening that file: its path is not a plain full path')
+  }
 }
 
 // Asks git which files under the repository are changed, for the marks by each file.
@@ -570,7 +580,7 @@ export const register: Register = (on, options) => {
         compactor,
         files,
         editorName: editor[0] ?? 'editor',
-        onOpen: (t) => openIn($, files.argv(t, editor)),
+        onOpen: (t) => openTouch($, files, editor, t),
         onProject: () => openIn($, [...editor, files.cwd || '.']),
         onFollow: () => {
           files.isFollowing = !files.isFollowing
@@ -726,7 +736,7 @@ export const register: Register = (on, options) => {
         void readGit($, files)
         const t = files.touches[0]
         if (files.isFollowing && t) {
-          openIn($, files.argv(t, editor))
+          openTouch($, files, editor, t)
         }
       }
     }
@@ -975,7 +985,7 @@ export const register: Register = (on, options) => {
               dimColor
               onPress={() => {
                 const t = files.lastChanged
-                if (t) openIn($, files.argv(t, editor))
+                if (t) openTouch($, files, editor, t)
               }}
             />
           )}

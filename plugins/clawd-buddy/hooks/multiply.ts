@@ -18,7 +18,9 @@ export function count(args: string): { count: number; isCapped: boolean } | null
   return { count: Math.min(n, MAX), isCapped: n > MAX }
 }
 
-const quote = (s: string) => `'${s.replace(/'/g, "''")}'`
+// A single-quoted PowerShell string. PowerShell closes one at a curly quote
+// (‘ ’ ‚ ‛) as well as at ', so each of them is doubled.
+export const quote = (s: string) => `'${s.replace(/['\u2018\u2019\u201a\u201b]/g, '$&$&')}'`
 
 // The script that opens one clone: a new PowerShell window in the session's
 // folder, the clone's number set for the claude it runs.
