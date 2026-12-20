@@ -133,6 +133,13 @@ export class Files {
     return `${head}${folder ? `  ${folder}` : ''}${tail}`
   }
 
+  // Whether `t` may go on an editor's command line: a full path (`/x`, `C:\\x`
+  // or `\\\\server\\x`), so it cannot read as an option, with no control
+  // character or double quote in it.
+  canOpen(t: Touch): boolean {
+    return /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(t.path) && !/[\p{Cc}"]/u.test(t.path)
+  }
+
   // the editor's argv to open `t` where Claude left it
   argv(t: Touch, editor: readonly string[] = EDITOR): string[] {
     return [...editor, `${t.path}:${t.line}`]
