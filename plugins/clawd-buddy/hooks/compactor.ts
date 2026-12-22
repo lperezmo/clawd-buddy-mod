@@ -28,6 +28,12 @@ export class Compactor {
     this.at = Math.max(FLOOR, Math.round(at / STEP) * STEP)
   }
 
+  // The window auto-compaction measures from: Claude Code's (`host`, 0 unknown), or
+  // the threshold set here when it is on and comes sooner.
+  window(host: number): number {
+    return this.isOn && (host <= 0 || this.at < host) ? this.at : host
+  }
+
   isDue(tokens: number): boolean {
     return this.isOn && !this.isCompacting && tokens >= this.at
   }
