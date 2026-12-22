@@ -53,9 +53,12 @@ export function report(o: {
   const b = lens.breakdown
   if (b) {
     const word = current ? `${current.icon} ${current.word}, ` : ''
-    lines.push(
-      `Context  ${word}${b.percentage}% of ${short(b.rawMaxTokens)} (${short(b.totalTokens)} used), ${b.model}`,
-    )
+    // against the window auto-compaction measures from, then the model's whole one
+    const fill = weather.fill(b.totalTokens, weather.window || b.rawMaxTokens)
+    const share = fill.full
+      ? `${fill.percent}% of the ${short(fill.window)} auto-compact window, ${fill.full.percent}% of ${short(fill.full.window)}`
+      : `${b.percentage}% of ${short(b.rawMaxTokens)}`
+    lines.push(`Context  ${word}${share} (${short(b.totalTokens)} used), ${b.model}`)
     for (const row of lens.rows(80, weather.growth())) {
       if (row.key === 'head') {
         continue

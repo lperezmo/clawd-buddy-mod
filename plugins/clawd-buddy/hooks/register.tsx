@@ -255,6 +255,7 @@ export const register: Register = (on, options) => {
   // the model and effort the main loop runs on, for the head of the line
   const seat = new Seat()
   const compactor = new Compactor()
+  weather.compactWindow = () => compactor.window(lens.breakdown?.rawMaxTokens ?? 0)
   let sessionId = ''
   // where the session was launched (kept per session, so a reload keeps it) and the home for ~
   let startedDir = ''
@@ -448,6 +449,24 @@ export const register: Register = (on, options) => {
       const done = await next(e)
       seat.switched(e.to_model)
       $.ui.invalidate('ui.render')
+      return done
+    }).catch(($, e, next) => next(e))
+  } catch {
+    // no such event on this build
+  }
+
+  // /clear and /resume swap the conversation without a session.start: drop the old one's
+  // figures, or the band keeps showing them until the next reply.
+  try {
+    on('session.end', async ($, e, next) => {
+      const done = await next(e)
+      if (e.reason === 'clear' || e.reason === 'resume') {
+        weather.readings = []
+        lens.breakdown = null
+        $.ui.invalidate('ui.render')
+        // the new conversation is bound a moment later
+        $.clock.after(1000, () => void readUsage($, weather, cache, lens))
+      }
       return done
     }).catch(($, e, next) => next(e))
   } catch {
@@ -827,7 +846,7 @@ export const register: Register = (on, options) => {
           </Text>
         ))
     const lensLabel = `${lens.isOpen ? '▾' : '▸'} context`
-    const summary = lens.summary()
+    const summary = lens.summary(weather.compactWindow())
     const toggle = (hide: boolean) => {
       isHidden = hide
       void $.store.set('hidden', hide)

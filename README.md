@@ -67,7 +67,10 @@ Opus 5.5 · medium   ☀  Clear  18% of ctx (36k/200k)  ▃▅█  ▲ +16k     
   Subagents' and side requests never move it. The effort shows only when the
   model takes one.
 - **Left:** how full the context window is, as weather (Clear, Cloudy, Showers,
-  Storm, Compact soon), the tokens, and a chart of the last 12 turns.
+  Storm, Compact soon), the tokens, and a chart of the last 12 turns. When
+  auto-compaction runs within a smaller window than the model's (Claude Code's own
+  setting, or the slider below), the percentage is of that one: `28% of ctx (110k/400k)`.
+  The sidebar and `/clawd context` show the share of the full window too.
 - **Cache:** how long until the prompt cache goes cold. Each of Claude's requests
   starts its time to live again, so it counts down from the last one. The TTL
   is what `CLAUDE_CODE_PROMPT_CACHE_TTL`, `FORCE_PROMPT_CACHING_5M` or

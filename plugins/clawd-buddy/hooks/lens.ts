@@ -86,9 +86,15 @@ export class Lens {
     return pieces
   }
 
-  summary(): string {
+  // `at`: the window auto-compaction measures from, when it is the smaller one.
+  summary(at = 0): string {
     const b = this.breakdown
-    return b ? ` ${b.percentage}% · ${short(b.totalTokens)} / ${short(b.rawMaxTokens)}` : ''
+    if (!b) {
+      return ''
+    }
+    const isSooner = at > 0 && at < b.rawMaxTokens
+    const percent = isSooner ? Math.round((b.totalTokens / at) * 100) : b.percentage
+    return ` ${percent}% · ${short(b.totalTokens)} / ${short(isSooner ? at : b.rawMaxTokens)}`
   }
 
   // The open view: a header, a row per category, then the growth figures.

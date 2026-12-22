@@ -114,6 +114,10 @@ const width = (pieces: Piece[]) => pieces.reduce((n, p) => n + [...p.text].lengt
 export class Weather {
   readings: Reading[] = []
   limits: Limit[] = []
+  // the model's whole window, known before any reply; 0 until the host names it
+  window = 0
+  // where auto-compaction measures from, in tokens; 0 when unknown
+  compactWindow: () => number = () => 0
 
   // The windows the host reports, without the Fable limit read from the replies' headers.
   get hostLimits(): Limit[] {
@@ -125,8 +129,14 @@ export class Weather {
     if (limits?.length) {
       this.limits = [...this.limits.filter((l) => !limits.some((n) => n.kind === l.kind)), ...limits]
     }
-    // no response has reported a fill yet
-    if (!context?.window || !context.tokens) {
+    if (!context?.window) {
+      return
+    }
+    this.window = context.window
+    // no response of this conversation has reported a fill yet (it was just cleared
+    // or compacted): what came before it no longer counts
+    if (!context.tokens) {
+      this.readings = []
       return
     }
     const tokens = context.tokens
@@ -158,12 +168,26 @@ export class Weather {
     return this.readings.length === 0 && this.usage().length === 0
   }
 
+  // How full `tokens` leaves the window that counts: the auto-compact one when it is
+  // smaller than the model's (`full`), which is then given beside it.
+  fill(
+    tokens: number,
+    full = this.window,
+  ): { percent: number; window: number; full?: { percent: number; window: number } } {
+    const at = this.compactWindow()
+    const share = (window: number) => ({ percent: window > 0 ? Math.round((tokens / window) * 100) : 0, window })
+    return at > 0 && at < full ? { ...share(at), full: share(full) } : share(full)
+  }
+
   // The latest reading and its forecast, for the sidebar.
   current(): { reading: Reading; icon: string; word: string; color: string } | null {
-    const reading = this.readings.at(-1)
-    if (!reading) {
+    const last = this.readings.at(-1)
+    if (!last) {
       return null
     }
+    // the host's own percentage stands, unless auto-compaction comes sooner
+    const fill = this.fill(last.tokens, last.window)
+    const reading = fill.full ? { tokens: last.tokens, window: fill.window, percent: fill.percent } : last
     const f = FORECAST.find((b) => reading.percent < b.upTo) ?? FORECAST[FORECAST.length - 1]!
     return { reading, ...f }
   }
@@ -247,11 +271,11 @@ export class Weather {
   }
 
   private forecast(detail: number): Piece[] {
-    const now = this.readings.at(-1)
-    if (!now) {
+    const f = this.current()
+    if (!f) {
       return []
     }
-    const f = FORECAST.find((b) => now.percent < b.upTo) ?? FORECAST[FORECAST.length - 1]!
+    const now = f.reading
     const counts = `(${short(now.tokens)}/${short(now.window)})`
     const pieces: Piece[] = [
       { text: detail < 4 ? `${f.icon}  ${f.word}` : f.icon, color: f.color, bold: true },

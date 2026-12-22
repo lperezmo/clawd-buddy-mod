@@ -1518,3 +1518,91 @@ test(
     expect(said.text).toContain('Show Clawd')
   },
 )
+
+test('a context with no fill yet drops the readings of the conversation before it', () => {
+  const weather = new Weather()
+  weather.record({ tokens: 177_295, window: 1_000_000, percent: 18 }, [{ kind: 'five_hour', percentUsed: 7 }])
+  // limits alone say nothing about the context
+  weather.record(undefined, [{ kind: 'five_hour', percentUsed: 8 }])
+  expect(weather.current()?.reading.percent).toBe(18)
+  weather.record({ window: 1_000_000 }, [])
+  expect(weather.current()).toBeNull()
+  expect(weather.windowsLeft()[0]).toMatchObject({ label: '5h', left: 92 })
+})
+
+test('/clear takes the old context off the band at once', async ($, on) => {
+  mock.clock(on)
+  on('session.measure', ($, e) => ({ changed: e.changed }))
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }))
+  await $.session.measure({
+    context: { tokens: 177_295, window: 1_000_000, percent: 18 },
+    rateLimits: [],
+    changed: ['context'],
+  })
+  const ui = await $.ui.mount({
+    plugin: 'clawd-buddy',
+    surface: 'terminal',
+    component: 'AbovePrompt',
+    props: { ...PROPS, bodyColumns: 120 },
+  })
+  expect(JSON.stringify(await ui.drawn())).toContain('18%')
+  await $.session.end({ reason: 'clear', sessionId: 'before' } as Parameters<typeof $.session.end>[0])
+  expect(JSON.stringify(await ui.drawn())).not.toContain('18%')
+})
+
+test('the fill is measured against the auto-compact window, with the whole window beside it', () => {
+  const now = Date.parse('2026-10-04T12:00:00Z')
+  const weather = new Weather()
+  const lens = new Lens()
+  const compactor = new Compactor()
+  weather.compactWindow = () => compactor.window(lens.breakdown?.rawMaxTokens ?? 0)
+  weather.record({ tokens: 110_000, window: 1_000_000, percent: 11 }, [])
+  const line = () => text(weather.line(160, now).left)
+  // no auto-compact window known: the model's own
+  expect(line()).toBe('☀  Clear  11% of ctx (110k/1M)')
+  // Claude Code compacts within 400k
+  lens.set({ ...BREAKDOWN, totalTokens: 110_000, rawMaxTokens: 400_000, percentage: 28 }, false)
+  expect(line()).toBe('☁  Cloudy  28% of ctx (110k/400k)')
+  expect(weather.fill(110_000)).toEqual({ percent: 28, window: 400_000, full: { percent: 11, window: 1_000_000 } })
+  const said = () => report({ weather, lens, cache: new Cache(), compactor, now })
+  expect(said()).toContain('28% of the 400k auto-compact window, 11% of 1M (110k used)')
+  expect(lens.summary(weather.compactWindow())).toBe(' 28% · 110k / 400k')
+  // the slider wins only when it comes sooner
+  compactor.restore({ on: true, at: 500_000 })
+  expect(weather.compactWindow()).toBe(400_000)
+  compactor.set(300_000)
+  expect(line()).toBe('☁  Cloudy  37% of ctx (110k/300k)')
+  expect(lens.summary(weather.compactWindow())).toBe(' 37% · 110k / 300k')
+})
+
+test('the sidebar shows both shares', async ($, on) => {
+  on('session.measure', ($, e) => ({ changed: e.changed }))
+  const context = { tokens: 110_000, window: 1_000_000, percent: 11 }
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      rateLimits: [],
+      context: { ...context, breakdown: { ...BREAKDOWN, totalTokens: 110_000, rawMaxTokens: 400_000, percentage: 28 } },
+    } as never,
+  }))
+  await $.session.measure({ context, rateLimits: [], changed: ['context'] })
+  const ui = await $.ui.mount({
+    plugin: 'clawd-buddy',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: 'clawd-buddy',
+    props: {
+      title: 'clawd-buddy',
+      isFocused: false,
+      bodyColumns: 50,
+      placement: 'dock',
+      scroll: { offset: 0, bodyRows: 30 },
+      view: {},
+    },
+  })
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain(' 28% ')
+  expect(drawn).toContain(' of auto-compact')
+  expect(drawn).toContain('110k of 400k')
+  expect(drawn).toContain('11% of the full 1M window')
+})

@@ -167,8 +167,8 @@ export function sidebarView({ Box, Text, Button }: SidebarUi, input: SidebarInpu
         </Box>,
       )
     }
-    const percent = b?.percentage ?? f?.reading.percent
-    if (percent === undefined) {
+    const used = b?.totalTokens ?? f?.reading.tokens
+    if (used === undefined) {
       add(
         top,
         <Text key="waiting" dimColor>
@@ -177,12 +177,14 @@ export function sidebarView({ Box, Text, Button }: SidebarUi, input: SidebarInpu
       )
       return
     }
+    // against the window auto-compaction measures from, with the model's whole one below
+    const fill = weather.fill(used, weather.window || b?.rawMaxTokens)
     add(
       top,
       <Box key="badge" flexDirection="row">
-        <Text key="n" bold inverse color="claude">{` ${percent}% `}</Text>
+        <Text key="n" bold inverse color="claude">{` ${fill.percent}% `}</Text>
         <Text key="what" bold>
-          {' of context'}
+          {fill.full ? ' of auto-compact' : ' of context'}
         </Text>
         <Box key="gap" flexGrow={1} />
         {f ? (
@@ -192,17 +194,21 @@ export function sidebarView({ Box, Text, Button }: SidebarUi, input: SidebarInpu
         ) : null}
       </Box>,
     )
-    const tokens = b
-      ? `${short(b.totalTokens)} of ${short(b.rawMaxTokens)}`
-      : f
-        ? `${short(f.reading.tokens)} of ${short(f.reading.window)}`
-        : ''
+    const tokens = `${short(used)} of ${short(fill.window)}`
     add(
       top,
       <Text key="detail" dimColor wrap="truncate-end">
         {[tokens, seat?.isKnown ? undefined : b?.model].filter(Boolean).join(' · ')}
       </Text>,
     )
+    if (fill.full) {
+      add(
+        top,
+        <Text key="full" dimColor wrap="truncate-end">
+          {`${fill.full.percent}% of the full ${short(fill.full.window)} window`}
+        </Text>,
+      )
+    }
     if (weather.readings.length > 1) {
       add(
         top,
