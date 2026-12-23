@@ -71,6 +71,8 @@ Opus 5.5 · medium   ☀  Clear  18% of ctx (36k/200k)  ▃▅█  ▲ +16k     
   auto-compaction runs within a smaller window than the model's (Claude Code's own
   setting, or the slider below), the percentage is of that one: `28% of ctx (110k/400k)`.
   The sidebar and `/clawd context` show the share of the full window too.
+  `/clear` and `/resume` drop the old conversation's context figures, and whatever was still being
+  read, counted or about to auto-compact for it.
 - **Cache:** how long until the prompt cache goes cold. Each of Claude's requests
   starts its time to live again, so it counts down from the last one. The TTL
   is what `CLAUDE_CODE_PROMPT_CACHE_TTL`, `FORCE_PROMPT_CACHING_5M` or

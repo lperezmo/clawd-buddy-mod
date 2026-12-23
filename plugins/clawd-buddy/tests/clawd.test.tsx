@@ -1606,3 +1606,337 @@ test('the sidebar shows both shares', async ($, on) => {
   expect(drawn).toContain('110k of 400k')
   expect(drawn).toContain('11% of the full 1M window')
 })
+
+// One session on a fake clock. `usage` answers `delay` ms late with the figures of the
+// conversation it was asked in, as a slow host does; `compacted` names the conversation
+// each compaction landed on.
+async function twoConversations(
+  $: Parameters<Parameters<typeof test>[1]>[0],
+  on: Parameters<Parameters<typeof test>[1]>[1],
+) {
+  const time = mock.clock(on, { now: 1_800_000_000_000 })
+  mock.store(on)
+  const host = {
+    tokens: 180_000,
+    delay: 0,
+    endDelay: 0,
+    compactDelay: 0,
+    asked: 0,
+    compacted: [] as number[],
+    id: 'after',
+  }
+  const context = () => ({ tokens: host.tokens, window: 1_000_000, percent: host.tokens / 10_000 })
+  on('session.measure', ($, e) => ({ changed: e.changed }))
+  on('session.usage', async () => {
+    host.asked++
+    const { tokens } = host
+    const breakdown = { ...BREAKDOWN, totalTokens: tokens, percentage: tokens / 10_000 }
+    const value = { startedAt: 0, rateLimits: [], context: { ...context(), breakdown } }
+    if (host.delay > 0) await time.sleep(host.delay)
+    return { value } as never
+  })
+  on('session.id', () => ({ value: host.id }) as never)
+  on('session.compact', async () => {
+    host.compacted.push(host.tokens)
+    if (host.compactDelay > 0) await time.sleep(host.compactDelay)
+    return { skip: 'stand-in' }
+  })
+  on('session.end', async ($, e) => {
+    if (host.endDelay > 0) await time.sleep(host.endDelay)
+    return { sessionId: e.sessionId }
+  })
+  const at = { plugin: 'clawd-buddy', surface: 'terminal' } as const
+  const band = () => $.ui.mount({ ...at, component: 'AbovePrompt', props: { ...PROPS, bodyColumns: 120 } })
+  const pane = () =>
+    $.ui.mount({
+      ...at,
+      component: 'Pane',
+      requestId: 'clawd-buddy',
+      props: {
+        title: 'clawd-buddy',
+        isFocused: false,
+        bodyColumns: 50,
+        placement: 'dock',
+        scroll: { offset: 0, bodyRows: 60 },
+        view: {},
+      },
+    })
+  return {
+    time,
+    host,
+    band,
+    pane,
+    drawn: async () => JSON.stringify(await (await band()).drawn()),
+    compactLabel: async () => (await (await band()).find({ key: 'compact' }))?.props.label,
+    measure: () => $.session.measure({ context: context(), rateLimits: [], changed: ['context'] }),
+    // the session keeps its id until session.end is over, as in the host
+    swap: async (reason: 'clear' | 'resume', bound = 'after') => {
+      host.id = 'before'
+      await $.session.end({ reason, sessionId: 'before' } as Parameters<typeof $.session.end>[0])
+      host.id = bound
+    },
+    clawd: (args: string) =>
+      $.command.run({
+        command: 'clawd',
+        args,
+        origin: { kind: 'composer' },
+        presentation: { isFullscreen: false, columns: 80 },
+      }),
+  }
+}
+
+for (const reason of ['clear', 'resume'] as const) {
+  test(`/${reason}: a read still under way does not bring the old figures back`, async ($, on) => {
+    const s = await twoConversations($, on)
+    s.host.delay = 500
+    const read = s.clawd('context')
+    await s.time.settle()
+    expect(s.host.asked).toBe(1)
+    await s.swap(reason)
+    s.host.tokens = 20_000
+    await s.time.advance(600)
+    await read
+    expect(await s.drawn()).not.toContain('18%')
+    // the new conversation's own read, a second after the swap, still lands
+    await s.time.advance(1000)
+    expect(await s.drawn()).toContain('2% · 20k / 1M')
+    expect(await s.drawn()).not.toContain('18%')
+  })
+
+  test(`/${reason}: a measure's late categories do not land on the new conversation`, async ($, on) => {
+    const s = await twoConversations($, on)
+    s.host.delay = 500
+    await s.measure()
+    await s.time.settle()
+    expect(s.host.asked).toBe(1)
+    await s.swap(reason)
+    await s.time.advance(600)
+    expect(await (await s.band()).find({ key: 'lens' })).toBeUndefined()
+    // a measure of the new conversation, with a reading of its own
+    s.host.tokens = 20_000
+    s.host.delay = 0
+    await s.measure()
+    await s.time.settle()
+    expect(await s.drawn()).toContain('2% · 20k / 1M')
+  })
+
+  test(`/${reason}: an auto-compact about to run does not compact the new conversation`, async ($, on) => {
+    const s = await twoConversations($, on)
+    await (await s.pane()).press({ key: 'auto-toggle' })
+    s.host.tokens = 600_000
+    await s.measure()
+    await s.time.advance(500)
+    expect(await s.compactLabel()).toBe('compacting…')
+    await s.swap(reason)
+    expect(await s.compactLabel()).toBe('compact')
+    s.host.tokens = 700_000
+    await s.time.advance(400)
+    // the new one is past the threshold too: its own auto-compact runs, once, on its own time
+    await s.measure()
+    await s.time.advance(900)
+    expect(s.host.compacted).toEqual([])
+    await s.time.advance(200)
+    expect(s.host.compacted).toEqual([700_000])
+  })
+}
+
+test('/clear: an auto-compact that comes due while the old conversation is ending does not run', async ($, on) => {
+  const s = await twoConversations($, on)
+  await (await s.pane()).press({ key: 'auto-toggle' })
+  s.host.tokens = 600_000
+  await s.measure()
+  await s.time.advance(900)
+  s.host.endDelay = 300
+  const swap = s.swap('clear')
+  await s.time.advance(300)
+  await swap
+  await s.time.advance(2000)
+  expect(s.host.compacted).toEqual([])
+})
+
+test('/clear: an exact count under way is dropped, and does not end the count that follows', async ($, on) => {
+  const s = await twoConversations($, on)
+  await s.measure()
+  await s.time.settle()
+  await (await s.band()).press({ key: 'lens-toggle' })
+  s.host.delay = 5000
+  const first = (await s.band()).press({ key: 'lens-count' })
+  await s.time.settle()
+  expect(await s.drawn()).toContain('counting…')
+
+  await s.swap('clear')
+  s.host.tokens = 20_000
+  s.host.delay = 0
+  await s.time.advance(1000)
+  expect(await s.drawn()).toContain('2% · 20k / 1M')
+  // the button is back: the old count is not waited for
+  s.host.delay = 6000
+  const second = (await s.band()).press({ key: 'lens-count' })
+  await s.time.settle()
+  await s.time.advance(4500)
+  await first
+  // the first count has answered; the second has not
+  expect(await s.drawn()).not.toContain('18%')
+  expect(await s.drawn()).toContain('counting…')
+  await s.time.advance(2000)
+  await second
+  expect(await s.drawn()).toContain('exactly, with the token-count API')
+  expect(await s.drawn()).toContain('2% · 20k / 1M')
+})
+
+test('/clear twice: only the last one reads the figures again', async ($, on) => {
+  const s = await twoConversations($, on)
+  await s.swap('clear')
+  await s.time.advance(900)
+  await s.swap('clear')
+  // the first swap's second is up, the last one's is not
+  await s.time.advance(200)
+  expect(s.host.asked).toBe(0)
+  await s.time.advance(900)
+  expect(s.host.asked).toBe(1)
+})
+
+test('/clear: a compaction of the old conversation does not end the wait of a new one', async ($, on) => {
+  const s = await twoConversations($, on)
+  const compact = async () => {
+    await (await s.band()).press({ key: 'compact' })
+    return (await s.band()).press({ key: 'compact' })
+  }
+  s.host.compactDelay = 500
+  const first = compact()
+  await s.time.settle()
+  expect(await s.compactLabel()).toBe('compacting…')
+  await s.swap('clear')
+  expect(await s.compactLabel()).toBe('compact')
+  s.host.compactDelay = 2000
+  const second = compact()
+  await s.time.settle()
+  expect(await s.compactLabel()).toBe('compacting…')
+  await s.time.advance(600)
+  await first
+  expect(await s.compactLabel()).toBe('compacting…')
+  await s.time.advance(2000)
+  await second
+  expect(await s.compactLabel()).toBe('compact')
+})
+
+test('/clear: a new conversation bound late is read once it is there, never the old one', async ($, on) => {
+  const s = await twoConversations($, on)
+  await s.measure()
+  await s.time.settle()
+  // another mod keeps the old session bound after this one is done with session.end
+  await s.swap('clear', 'before')
+  await s.time.advance(1100)
+  expect(await s.drawn()).not.toContain('18%')
+  s.host.id = 'after'
+  s.host.tokens = 20_000
+  await s.time.advance(1000)
+  expect(await s.drawn()).toContain('2% · 20k / 1M')
+})
+
+test('/resume of the same session, whose id stays, is still read', async ($, on) => {
+  const s = await twoConversations($, on)
+  s.host.tokens = 20_000
+  await s.swap('resume', 'before')
+  await s.time.advance(4900)
+  expect(s.host.asked).toBe(0)
+  await s.time.advance(200)
+  expect(s.host.asked).toBe(1)
+  expect(await s.drawn()).toContain('2% · 20k / 1M')
+})
+
+test('/clear: the old figures go even while another mod holds session.end up', async ($, on) => {
+  const s = await twoConversations($, on)
+  await s.measure()
+  await s.time.settle()
+  s.host.endDelay = 60_000
+  const swap = s.swap('clear')
+  await s.time.settle()
+  expect(await s.drawn()).not.toContain('18%')
+  // the host stops waiting for it and binds the new conversation
+  s.host.id = 'after'
+  s.host.tokens = 20_000
+  await s.time.advance(1100)
+  expect(await s.drawn()).toContain('2% · 20k / 1M')
+  // the other mod letting go at last takes nothing from the new conversation
+  // (looked at before a second read could put it back)
+  await s.time.advance(58_950)
+  await swap
+  expect(await s.drawn()).toContain('2% · 20k / 1M')
+})
+
+test('/clear: a button waiting for its second press starts over, on its own time', async ($, on) => {
+  const s = await twoConversations($, on)
+  const label = async (key: string) => (await (await s.band()).find({ key }))?.props.label
+  for (const key of ['compact', 'clear']) {
+    await (await s.band()).press({ key })
+    expect(await label(key)).toBe(`press again to ${key}`)
+    await s.time.advance(1000)
+    await s.swap('clear')
+    expect(await label(key)).toBe(key)
+    await s.time.advance(2000)
+    await (await s.band()).press({ key })
+    // the first press's four seconds are up; the second's are not
+    await s.time.advance(1500)
+    expect(await label(key)).toBe(`press again to ${key}`)
+    await s.time.advance(3000)
+    expect(await label(key)).toBe(key)
+  }
+})
+
+test('/clear: an auto-compact set off while the old conversation is ending does not run', async ($, on) => {
+  const s = await twoConversations($, on)
+  await (await s.pane()).press({ key: 'auto-toggle' })
+  s.host.tokens = 600_000
+  s.host.endDelay = 300
+  const swap = s.swap('clear')
+  await s.time.advance(100)
+  await s.measure()
+  await s.time.advance(200)
+  await swap
+  await s.time.advance(1500)
+  expect(s.host.compacted).toEqual([])
+})
+
+// Another mod can hold session.end up before it gets here, until the host stops waiting and
+// binds the new conversation: the event then comes late, for a session already gone.
+test('/clear told late keeps what the new conversation has', async ($, on) => {
+  const s = await twoConversations($, on)
+  await (await s.pane()).press({ key: 'auto-toggle' })
+  s.host.tokens = 700_000
+  await s.measure()
+  await s.time.settle()
+  const end = { reason: 'clear', sessionId: 'before' } as Parameters<typeof $.session.end>[0]
+  await $.session.end(end)
+  expect(await s.drawn()).toContain('700k')
+  expect(s.host.compacted).toEqual([])
+  await s.time.advance(1100)
+  expect(s.host.compacted).toEqual([700_000])
+})
+
+test('/clear told late reads the new conversation in place of the old figures', async ($, on) => {
+  const s = await twoConversations($, on)
+  await s.measure()
+  await s.time.settle()
+  expect(await s.drawn()).toContain('18%')
+  s.host.tokens = 20_000
+  const end = { reason: 'clear', sessionId: 'before' } as Parameters<typeof $.session.end>[0]
+  await $.session.end(end)
+  await s.time.settle()
+  expect(await s.drawn()).toContain('2% · 20k / 1M')
+  expect(await s.drawn()).not.toContain('18%')
+})
+
+test('an auto-compact does not run once the session has changed, told of it or not', async ($, on) => {
+  const s = await twoConversations($, on)
+  await (await s.pane()).press({ key: 'auto-toggle' })
+  s.host.id = 'before'
+  s.host.tokens = 600_000
+  await s.measure()
+  await s.time.advance(500)
+  s.host.id = 'after'
+  s.host.tokens = 20_000
+  await s.time.advance(1000)
+  expect(s.host.compacted).toEqual([])
+  expect(await s.compactLabel()).toBe('compact')
+})
