@@ -38,20 +38,28 @@ const BUTTONS: { key: string; label: string; word: string; hotkey: string }[] = 
 // /clawd's words for the moods
 const MOODS: Record<string, Mood> = { celebrate: 'celebrate', 'lock in': 'lockin', lockin: 'lockin', chill: 'chill' }
 
+// Which conversation this is: /clear and /resume count it up. Work that waits (a read, a
+// count, a compaction about to run) keeps the number it began under, and does nothing
+// once it has moved on.
+const conversation = { id: 0 }
+
 // Compacts the conversation now, as /compact does; Claude must be between turns.
 function compactNow($: EngineInterface, compactor: Compactor): void {
   if (compactor.isCompacting) {
     return
   }
+  const { id } = conversation
   compactor.isCompacting = true
   compactor.isArmed = false
   $.ui.invalidate('ui.render')
   void $.session
     .compact()
     .catch(() => {
+      if (id !== conversation.id) return
       $.ui.toast('clawd-buddy: Claude is mid-turn; compact once the turn ends.')
     })
     .finally(() => {
+      if (id !== conversation.id) return
       compactor.isCompacting = false
       $.ui.invalidate('ui.render')
     })
@@ -128,8 +136,10 @@ async function askClear($: EngineInterface): Promise<{ text: string }> {
 // (a window whose reset passed reads full), the context, the cache's plan.
 // Local only, no requests.
 async function readUsage($: EngineInterface, weather: Weather, cache: Cache, lens: Lens): Promise<void> {
+  const { id } = conversation
   try {
     const u = await $.session.usage({ breakdown: 'summary' })
+    if (id !== conversation.id) return
     weather.record(u.context, u.rateLimits)
     cache.limits = weather.hostLimits
     lens.set(u.context.breakdown, false)
@@ -139,16 +149,70 @@ async function readUsage($: EngineInterface, weather: Weather, cache: Cache, len
   $.ui.invalidate('ui.render')
 }
 
+// The figures and the compaction of the conversation on screen.
+type Shown = { weather: Weather; cache: Cache; lens: Lens; compactor: Compactor }
+
+// The session's id, or '' when the host cannot say.
+async function sessionNow($: EngineInterface): Promise<string> {
+  try {
+    return await $.session.id()
+  } catch {
+    return ''
+  }
+}
+
+// Whether the session that ends is still the one here, as it is until every mod is done with
+// session.end or the engine stops waiting for them. Unknown counts as yes.
+async function isEnding($: EngineInterface, ended: string): Promise<boolean> {
+  const bound = await sessionNow($)
+  return bound === '' || bound === ended
+}
+
+// The new conversation is bound a moment after the old one ends, later when another mod is
+// slow to let go: its figures are read once the session is no longer `ended`. A few tries
+// at most, as resuming the same session keeps its id.
+function readNew($: EngineInterface, shown: Shown, ended: string, tries: number): void {
+  const { id } = conversation
+  $.clock.after(1000, async () => {
+    if (id !== conversation.id) return
+    const bound = await sessionNow($)
+    if (id !== conversation.id) return
+    if (bound === ended && tries > 1) {
+      readNew($, shown, ended, tries - 1)
+      return
+    }
+    await readUsage($, shown.weather, shown.cache, shown.lens)
+  })
+}
+
+// Lets go of the conversation that ends: its figures, and whatever it still had under way.
+function drop($: EngineInterface, shown: Shown, ended: string): void {
+  const { weather, lens, compactor } = shown
+  conversation.id++
+  compactor.isCompacting = false
+  compactor.isArmed = false
+  clearing.isArmed = false
+  lens.isCounting = false
+  weather.readings = []
+  lens.breakdown = null
+  $.ui.invalidate('ui.render')
+  readNew($, shown, ended, 5)
+}
+
 // Counts the context by category with the token-count API, as /context does:
 // the one thing in the mod that sends requests, and only when pressed.
 function countExactly($: EngineInterface, lens: Lens): void {
+  const { id } = conversation
   lens.isCounting = true
   $.ui.invalidate('ui.render')
   void $.session
     .usage({ breakdown: 'full' })
-    .then((u) => lens.set(u.context.breakdown, true))
+    .then((u) => {
+      if (id === conversation.id) lens.set(u.context.breakdown, true)
+    })
     .catch(() => {})
     .finally(() => {
+      if (id !== conversation.id) return
       lens.isCounting = false
       $.ui.invalidate('ui.render')
     })
@@ -455,17 +519,25 @@ export const register: Register = (on, options) => {
     // no such event on this build
   }
 
+  const talk: Shown = { weather, cache, lens, compactor }
+
   // /clear and /resume swap the conversation without a session.start: drop the old one's
   // figures, or the band keeps showing them until the next reply.
   try {
     on('session.end', async ($, e, next) => {
+      const isSwap = e.reason === 'clear' || e.reason === 'resume'
+      // before the wait too: another mod can hold this event up until the engine cuts it short.
+      // One that held it before it came here may have let the new conversation in already: then
+      // nothing is dropped, and what is on screen is read again
+      if (isSwap) {
+        if (await isEnding($, e.sessionId)) drop($, talk, e.sessionId)
+        else void readUsage($, weather, cache, lens)
+      }
       const done = await next(e)
-      if (e.reason === 'clear' || e.reason === 'resume') {
-        weather.readings = []
-        lens.breakdown = null
-        $.ui.invalidate('ui.render')
-        // the new conversation is bound a moment later
-        $.clock.after(1000, () => void readUsage($, weather, cache, lens))
+      if (isSwap) {
+        // and after it, for what came in meanwhile; not once the new conversation is there, as
+        // when that other mod only lets go long after the swap
+        if (await isEnding($, e.sessionId)) drop($, talk, e.sessionId)
       }
       return done
     }).catch(($, e, next) => next(e))
@@ -474,14 +546,23 @@ export const register: Register = (on, options) => {
   }
 
   on('session.measure', ($, e, next) => {
+    const { id } = conversation
     weather.record(e.context, e.rateLimits)
     cache.limits = weather.hostLimits
     $.ui.invalidate('ui.render')
     // our own auto-compact, a moment after the turn that passed the threshold
     if (e.changed.includes('context') && compactor.isDue(e.context.tokens ?? 0)) {
       compactor.isCompacting = true
-      $.clock.after(1000, () => {
+      const measured = sessionNow($)
+      $.clock.after(1000, async () => {
+        const [was, is] = await Promise.all([measured, sessionNow($)])
+        if (id !== conversation.id) return
         compactor.isCompacting = false
+        // the session can move on with no word of it here, when another mod holds session.end
+        if (was !== '' && is !== '' && was !== is) {
+          $.ui.invalidate('ui.render')
+          return
+        }
         compactNow($, compactor)
       })
     }
@@ -490,6 +571,7 @@ export const register: Register = (on, options) => {
       void $.session
         .usage({ breakdown: 'summary' })
         .then((u) => {
+          if (id !== conversation.id) return
           lens.set(u.context.breakdown, false)
           $.ui.invalidate('ui.render')
         })
@@ -620,9 +702,11 @@ export const register: Register = (on, options) => {
             compactNow($, compactor)
             return
           }
+          const { id } = conversation
           compactor.isArmed = true
           $.ui.invalidate('ui.render')
           $.clock.after(4000, () => {
+            if (id !== conversation.id) return
             compactor.isArmed = false
             $.ui.invalidate('ui.render')
           })
@@ -968,9 +1052,11 @@ export const register: Register = (on, options) => {
                 compactNow($, compactor)
                 return
               }
+              const { id } = conversation
               compactor.isArmed = true
               $.ui.invalidate('ui.render')
               $.clock.after(4000, () => {
+                if (id !== conversation.id) return
                 compactor.isArmed = false
                 $.ui.invalidate('ui.render')
               })
@@ -987,9 +1073,11 @@ export const register: Register = (on, options) => {
                 clearNow($)
                 return
               }
+              const { id } = conversation
               clearing.isArmed = true
               $.ui.invalidate('ui.render')
               $.clock.after(4000, () => {
+                if (id !== conversation.id) return
                 clearing.isArmed = false
                 $.ui.invalidate('ui.render')
               })
