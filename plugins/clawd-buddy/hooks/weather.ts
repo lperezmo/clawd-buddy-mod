@@ -220,7 +220,7 @@ export class Weather {
     // Past the first seven, `left` is said once, after the last window; then the Fable window
     // goes, which leaves the narrowest line exactly as it is with two windows. Without a Fable
     // reading the `left` once tier is skipped, so two windows narrow just as they always have.
-    // The head goes last of all: first its effort (`Opus 5.5`), then the model too.
+    // The head goes last of all: first its effort (`Opus 5.6`), then the model too.
     const tries: [number, boolean, boolean, boolean, boolean, number][] = [
       [0, true, true, true, true, 0],
       [1, true, true, true, true, 0],

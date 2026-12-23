@@ -1,5 +1,5 @@
 // The model the session runs on and how hard it thinks, as the status line
-// names them ("Opus 5.5 · medium"). Read off the main loop's own requests
+// names them ("Opus 5.6 · medium"). Read off the main loop's own requests
 // (`turn.step` carries the model and effort the engine resolved for each),
 // seeded at start from `$.session.model()` and moved by a /model switch.
 
@@ -8,7 +8,7 @@ import type { Piece } from './weather'
 const FAMILIES = ['opus', 'sonnet', 'haiku', 'fable']
 const title = (w: string) => w.charAt(0).toUpperCase() + w.slice(1)
 
-// claude-opus-5-5 as Opus 5.5, claude-haiku-5-5-20261001[1m] as Haiku 5.5, the
+// claude-opus-5-6 as Opus 5.6, claude-haiku-5-5-20261001[1m] as Haiku 5.5, the
 // older claude-3-5-sonnet as Sonnet 3.5; a bare alias (opus) as Opus. Anything
 // else is shown as it came.
 export function displayName(id: string): string {
@@ -59,7 +59,7 @@ export class Seat {
     }
   }
 
-  // "Opus 5.5 · medium", or "Opus 5.5" with no effort known
+  // "Opus 5.6 · medium", or "Opus 5.6" with no effort known
   get text(): string {
     return [this.name, this.effort].filter(Boolean).join(' · ')
   }
