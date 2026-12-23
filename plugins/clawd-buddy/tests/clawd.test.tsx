@@ -286,7 +286,7 @@ const BREAKDOWN = {
   totalTokens: 140_800,
   rawMaxTokens: 1_000_000,
   percentage: 14,
-  model: 'claude-opus-5-5',
+  model: 'claude-opus-5-6',
   autoCompactThreshold: 967_000,
 }
 
@@ -376,7 +376,7 @@ test('/clawd context reads the band out as text', () => {
   cache.lastAt = now - 18 * 60_000
   compactor.isOn = true
   const out = report({ weather, lens, cache, compactor, now })
-  expect(out).toContain('Context  ☀ Clear, 14% of 1M (140.8k used), claude-opus-5-5')
+  expect(out).toContain('Context  ☀ Clear, 14% of 1M (140.8k used), claude-opus-5-6')
   expect(out).toContain('  messages               100k  10%')
   expect(out).not.toContain('mcp tools')
   expect(out).toContain('  headroom             ')
@@ -1383,13 +1383,14 @@ test('each session keeps its own Started across a reload, and old ones are prune
 })
 
 test('model ids read as the status line names them; unknown ones as they came', () => {
+  expect(displayName('claude-opus-5-6')).toBe('Opus 5.6')
   expect(displayName('claude-opus-5-5')).toBe('Opus 5.5')
   expect(displayName('claude-fable-5-2')).toBe('Fable 5.2')
-  expect(displayName('claude-sonnet-5-5[1m]')).toBe('Sonnet 5.5')
+  expect(displayName('claude-sonnet-5-6[1m]')).toBe('Sonnet 5.6')
   expect(displayName('claude-haiku-5-5-20261001')).toBe('Haiku 5.5')
   expect(displayName('claude-sonnet-4-20250514')).toBe('Sonnet 4')
   expect(displayName('claude-3-5-sonnet-20241022')).toBe('Sonnet 3.5')
-  expect(displayName('us.anthropic.claude-opus-5-5-v1:0')).toBe('Opus 5.5')
+  expect(displayName('us.anthropic.claude-opus-5-6-v1:0')).toBe('Opus 5.6')
   expect(displayName('opus[1m]')).toBe('Opus')
   expect(displayName('gpt-oss-120b')).toBe('gpt-oss-120b')
 })
@@ -1397,18 +1398,18 @@ test('model ids read as the status line names them; unknown ones as they came', 
 test('the seat takes each request, and a switch drops the effort until the next one', () => {
   const seat = new Seat()
   expect(seat.forms()).toEqual([])
-  seat.request('claude-opus-5-5', 'medium')
-  expect(seat.text).toBe('Opus 5.5 · medium')
-  expect(seat.forms().map(text)).toEqual(['Opus 5.5 · medium', 'Opus 5.5'])
-  seat.switched('claude-opus-5-5')
-  expect(seat.text).toBe('Opus 5.5 · medium')
+  seat.request('claude-opus-5-6', 'medium')
+  expect(seat.text).toBe('Opus 5.6 · medium')
+  expect(seat.forms().map(text)).toEqual(['Opus 5.6 · medium', 'Opus 5.6'])
+  seat.switched('claude-opus-5-6')
+  expect(seat.text).toBe('Opus 5.6 · medium')
   seat.switched('claude-haiku-5-5')
   expect(seat.text).toBe('Haiku 5.5')
   expect(seat.forms().map(text)).toEqual(['Haiku 5.5'])
   seat.request('claude-haiku-5-5', undefined)
   expect(seat.text).toBe('Haiku 5.5')
-  seat.request('claude-sonnet-5-5', 'xhigh')
-  expect(seat.text).toBe('Sonnet 5.5 · xhigh')
+  seat.request('claude-sonnet-5-6', 'xhigh')
+  expect(seat.text).toBe('Sonnet 5.6 · xhigh')
 })
 
 test('the model and effort open the line and give way last: the effort, then the model', () => {
@@ -1420,22 +1421,22 @@ test('the model and effort open the line and give way last: the effort, then the
     { kind: 'seven_day', percentUsed: 23.5, resetsAt: '2026-10-07T16:00:00Z' },
   ])
   const seat = new Seat()
-  seat.request('claude-opus-5-5', 'medium')
+  seat.request('claude-opus-5-6', 'medium')
   const steps = [180, 127, 67, 60, 51, 40, 30].map((columns) => {
     const { left, right } = weather.line(columns, now, [], seat.forms())
     return `${text(left)} | ${text(right)}`
   })
   expect(steps).toEqual([
-    'Opus 5.5 · medium   ☀  Clear  18% of ctx (36k/200k)  ▄█  ▲ +16k | 5h ━━━━━━━━ 93% left ↻ 2h 10m   week ━━━━━━━━ 77% left ↻ 3d 4h',
-    'Opus 5.5 · medium   ☀  Clear  18% of ctx (36k/200k) | 5h ━━━━━━━━ 93% left ↻ 2h 10m   week ━━━━━━━━ 77% left ↻ 3d 4h',
-    'Opus 5.5 · medium   ☀  Clear  18% ctx | 5h 93% left   week 77% left',
-    'Opus 5.5 · medium   ☀  18% ctx | 5h 93% left   week 77% left',
-    'Opus 5.5   ☀  18% ctx | 5h 93% left   week 77% left',
+    'Opus 5.6 · medium   ☀  Clear  18% of ctx (36k/200k)  ▄█  ▲ +16k | 5h ━━━━━━━━ 93% left ↻ 2h 10m   week ━━━━━━━━ 77% left ↻ 3d 4h',
+    'Opus 5.6 · medium   ☀  Clear  18% of ctx (36k/200k) | 5h ━━━━━━━━ 93% left ↻ 2h 10m   week ━━━━━━━━ 77% left ↻ 3d 4h',
+    'Opus 5.6 · medium   ☀  Clear  18% ctx | 5h 93% left   week 77% left',
+    'Opus 5.6 · medium   ☀  18% ctx | 5h 93% left   week 77% left',
+    'Opus 5.6   ☀  18% ctx | 5h 93% left   week 77% left',
     '☀  18% ctx | 5h 93% left   week 77% left',
     '☀  18% ctx | 5h 93% left   week 77% left',
   ])
   // before any figures the head stands alone
-  expect(text(new Weather().line(80, now, [], seat.forms()).left)).toBe('Opus 5.5 · medium')
+  expect(text(new Weather().line(80, now, [], seat.forms()).left)).toBe('Opus 5.6 · medium')
 })
 
 test("the main loop's requests set the model and effort; a subagent's do not", async ($, on) => {
@@ -1460,16 +1461,16 @@ test("the main loop's requests set the model and effort; a subagent's do not", a
         presentation: { isFullscreen: false, columns: 80 },
       })
     ).text ?? ''
-  await step('claude-opus-5-5', 'medium')
+  await step('claude-opus-5-6', 'medium')
   await step('claude-haiku-5-5', 'low', 'agent-1')
   const out = await clawdContext()
-  expect(out.split('\n')[0]).toBe('Model    Opus 5.5 · medium')
+  expect(out.split('\n')[0]).toBe('Model    Opus 5.6 · medium')
   const band = JSON.stringify(
     await (
       await $.ui.mount({ plugin: 'clawd-buddy', surface: 'terminal', component: 'AbovePrompt', props: PROPS })
     ).drawn(),
   )
-  expect(band).toContain('Opus 5.5')
+  expect(band).toContain('Opus 5.6')
   expect(band).toContain(' · medium')
   const pane = JSON.stringify(
     await (
@@ -1489,7 +1490,7 @@ test("the main loop's requests set the model and effort; a subagent's do not", a
       })
     ).drawn(),
   )
-  expect(pane).toContain('Opus 5.5')
+  expect(pane).toContain('Opus 5.6')
   expect(pane).toContain(' · medium')
   // /effort or /model shows on the next request
   await step('claude-fable-5-2', 'low')

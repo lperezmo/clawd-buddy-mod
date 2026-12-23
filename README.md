@@ -57,11 +57,11 @@ Once Claude has answered once, a line under Clawd reads the session's figures,
 the same ones the status line has:
 
 ```
-Opus 5.5 · medium   ☀  Clear  18% of ctx (36k/200k)  ▃▅█  ▲ +16k     cache 42m   5h ━━━━━━━━ 93% left ↻ 2h 10m   week ━━━━━━── 77% left ↻ 3d 4h   fable ━━━━━━━─ 89% left ↻ 4d 6h
+Opus 5.6 · medium   ☀  Clear  18% of ctx (36k/200k)  ▃▅█  ▲ +16k     cache 42m   5h ━━━━━━━━ 93% left ↻ 2h 10m   week ━━━━━━── 77% left ↻ 3d 4h   fable ━━━━━━━─ 89% left ↻ 4d 6h
 ```
 
 - **Head:** the model the session runs on and its reasoning effort, named as
-  the status line names them (`Opus 5.5 · medium`). They come from Claude's own
+  the status line names them (`Opus 5.6 · medium`). They come from Claude's own
   main-loop requests, so an `/effort` change shows with the next request and a
   `/model` switch at once (on builds that report it; else with the next request).
   Subagents' and side requests never move it. The effort shows only when the
@@ -101,7 +101,7 @@ countdowns, `of ctx` (leaving `18% (36k/200k)`), the meters, the token counts
 the last (`☀  18% ctx   5h 93%   week 77%   fable 89% left`), and last the Fable
 window (`☀  18% ctx   5h 93% left   week 77% left`), so a terminal that fits the
 5-hour and weekly limits still fits them. The model and
-effort go last of all: first the effort (`Opus 5.5   ☀  18% ctx ...`), then the model.
+effort go last of all: first the effort (`Opus 5.6   ☀  18% ctx ...`), then the model.
 
 ## The context view
 
@@ -117,7 +117,7 @@ place into a row per category, the growth of the last turns, how many more fit
 before auto-compaction, and the threshold:
 
 ```
-140.8k of 1M used · 14% · claude-opus-5-5
+140.8k of 1M used · 14% · claude-opus-5-6
 system prompt       █░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   4.2k   0%
 system tools        █░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  36.6k   4%
 messages            ████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   100k  10%
